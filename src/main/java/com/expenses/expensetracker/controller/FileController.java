@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.IOException;
 import java.net.MalformedURLException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 
@@ -27,32 +28,33 @@ public class FileController {
     @GetMapping("/{filename:.+}")
     public ResponseEntity<Resource> downloadFile(@PathVariable String filename) {
         try {
-            Path filePath = Paths.get(uploadDir).resolve(filename).normalize();
-            Resource resource = new UrlResource(filePath.toUri());
+            Path baseDirectory = Paths.get(uploadDir).toAbsolutePath().normalize();
+            Path filePath = baseDirectory.resolve(filename).normalize();
 
-            if (resource.exists() && resource.isReadable()) {
-                // Try to determine file's content type
-                String contentType = null;
-                try {
-                    contentType = Files.probeContentType(filePath);
-                } catch (IOException ex) {
-                    // Could not determine file type
-                }
-
-                // Fallback to the default content type if type could not be determined
-                if (contentType == null) {
-                    contentType = "application/octet-stream";
-                }
-
-                return ResponseEntity.ok()
-                        .contentType(MediaType.parseMediaType(contentType))
-                        .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + resource.getFilename() + "\"")
-                        .body(resource);
-            } else {
+            // Never allow a requested path to escape the configured receipt directory.
+            if (!filePath.startsWith(baseDirectory)
+                    || !Files.isRegularFile(filePath, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isReadable(filePath)) {
                 return ResponseEntity.notFound().build();
             }
+
+            Resource resource = new UrlResource(filePath.toUri());
+
+            // Try to determine the file's content type.
+            String contentType = Files.probeContentType(filePath);
+            if (contentType == null) {
+                contentType = MediaType.APPLICATION_OCTET_STREAM_VALUE;
+            }
+
+            return ResponseEntity.ok()
+                    .contentType(MediaType.parseMediaType(contentType))
+                    .header(HttpHeaders.CONTENT_DISPOSITION,
+                            "inline; filename=\"" + resource.getFilename() + "\"")
+                    .body(resource);
         } catch (MalformedURLException ex) {
-            return ResponseEntity.badRequest().build();
+            return ResponseEntity.notFound().build();
+        } catch (IOException ex) {
+            return ResponseEntity.internalServerError().build();
         }
     }
 }
